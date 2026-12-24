@@ -208,6 +208,42 @@ func TestPromptCacheSurvivesARestart(t *testing.T) {
 	}
 }
 
+// A Messages API conversation whose client sends no cache_control
+// breakpoint is billed as automatic prefix caching once the caller asks for
+// it: the first turn is all input (and writes the prefix), and the next turn
+// reads the shared prefix in steps of 128 tokens and writes nothing. Before
+// this no Messages API request without a breakpoint cached anything, which
+// left most new conversations with no cache at all in the local count.
+func TestGatewayLocalBillingCachesUnmarkedAnthropicPrefixes(t *testing.T) {
+	stub := newGatewayStub(t)
+	srv := newAccountsServer(t, stub.srv.URL, "a1")
+	stub.onUser = quickReportsItsOwnPrompt
+	cfg := *srv.conf()
+	cfg.BillingMode = config.BillingLocal
+	srv.cfg.Store(&cfg)
+	system := `[{"type":"text","text":` + jsonString(strings.Repeat("You are a careful assistant who reads every file before changing it. ", 80)) + `}]`
+	first := `{"model":"quick-opus-5.5","max_tokens":64,"system":` + system + `,"messages":[{"role":"user","content":"read main.go"}]}`
+	second := `{"model":"quick-opus-5.5","max_tokens":64,"system":` + system + `,"messages":[
+		{"role":"user","content":"read main.go"},
+		{"role":"assistant","content":[{"type":"text","text":"ok"}]},
+		{"role":"user","content":"now rename the handler"}]}`
+	if req := parseMessages(t, first); req.Breakpoints() != 0 {
+		t.Fatalf("the unmarked request has %d breakpoints, want 0", req.Breakpoints())
+	}
+	one := clientUsage(t, "anthropic", false, postAPI(srv, "/v1/messages", first).Body.String())
+	if one[0] < minCacheTokens || one[1] != 0 || one[2] != 0 || one[3] != 7 {
+		t.Fatalf("first turn usage = %v, want only input and Quick's output", one)
+	}
+	two := clientUsage(t, "anthropic", false, postAPI(srv, "/v1/messages", second).Body.String())
+	read := two[1]
+	if read == 0 || read%128 != 0 || read > one[0] || read <= one[0]-128 || two[2] != 0 {
+		t.Fatalf("second turn usage = %v, want a share of %d read in steps of 128", two, one[0])
+	}
+	if local := srv.metrics.Snapshot().Recent[0].Local; local == nil || local.CacheReadTokens != read || local.CacheWriteTokens != 0 {
+		t.Fatalf("the second turn was counted %+v, want %d tokens read locally", local, read)
+	}
+}
+
 // With billing_mode local, a Chat Completions conversation is billed as
 // OpenAI caches: nothing on the first turn, and the next one reads the
 // prefix it shares with the first in steps of 128 tokens.
