@@ -42,6 +42,14 @@ func validateHistory(messages []chat.Message) error {
 // convertHistory builds the events for thread, naming tool calls after
 // device; an empty thread only validates.
 func convertHistory(messages []chat.Message, thread, device string) ([]map[string]any, error) {
+	// A client may replay a transcript that opens with an assistant turn
+	// (a resumed chat, a preamble the client dropped). Quick keeps no
+	// assistant turn without a preceding user prompt, so such a leading
+	// turn cannot be imported; skip it instead of refusing the whole
+	// request, then let the remaining checks decide the rest.
+	for len(messages) > 0 && messages[0].Role != "user" {
+		messages = messages[1:]
+	}
 	build := thread != ""
 	type call struct {
 		messageID string
@@ -81,9 +89,6 @@ func convertHistory(messages []chat.Message, thread, device string) ([]map[strin
 	}
 
 	for index, message := range messages {
-		if index == 0 && message.Role != "user" {
-			return nil, invalidRequest("cannot import history: it must start with a user message")
-		}
 		messageID := ""
 		if build {
 			messageID = historyMessageID(thread, index, message)

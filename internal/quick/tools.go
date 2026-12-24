@@ -196,7 +196,7 @@ func newToolRegistry(tools []chat.Tool) (*toolRegistry, error) {
 			continue
 		}
 		if len(name) > 128 || !validToolName(name) {
-			return nil, invalidRequest(fmt.Sprintf("invalid tool name %q; use letters, digits, underscore or hyphen", name))
+			return nil, invalidRequest(fmt.Sprintf("invalid tool name %q; use letters, digits, underscore, hyphen or dot", name))
 		}
 		if seenName[name] {
 			return nil, invalidRequest(fmt.Sprintf("duplicate tool name %q", name))
@@ -221,7 +221,7 @@ func newToolRegistry(tools []chat.Tool) (*toolRegistry, error) {
 func validToolName(name string) bool {
 	for _, r := range name {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-', r == '.':
 		default:
 			return false
 		}
