@@ -594,6 +594,40 @@ func TestCacheBillsAutomaticPrefixesLikeOpenAI(t *testing.T) {
 	}
 }
 
+// A Messages API request without any breakpoint bills as automatic prefix
+// caching once the caller chooses it: every block from the minimum up is
+// written (input only), and the next turn reads the shared prefix in steps
+// of 128 tokens.
+func TestCacheAutomaticPrefixesWithoutBreakpoints(t *testing.T) {
+	m := letters(t)
+	clock := time.Unix(1_800_000_000, 0)
+	c := cacheAt(&clock)
+	auto := Rules{Automatic: true, MinTokens: 1024}
+	first := conversation("", user(text(strings.Repeat("b", 500), "")))
+	if got := price(t, c, m, first, auto, true); got != (Bill{Input: 2500}) {
+		t.Fatalf("first = %+v, want the whole prompt input", got)
+	}
+	second := conversation("", user(text(strings.Repeat("b", 500), "")), assistant(text(strings.Repeat("c", 300), "")), user(text(strings.Repeat("d", 200), "")))
+	if got := price(t, c, m, second, auto, true); got != (Bill{CacheRead: 2432, Input: 568}) {
+		t.Fatalf("second = %+v, want 2432 read and the rest input", got)
+	}
+}
+
+// The Anthropic rules on the same unmarked prompt keep every token input:
+// automatic caching is the caller's choice, not something the rules imply.
+func TestCacheBreakpointRulesDoNotCacheUnmarkedPrompts(t *testing.T) {
+	m := letters(t)
+	clock := time.Unix(1_800_000_000, 0)
+	c := cacheAt(&clock)
+	first := conversation("", user(text(strings.Repeat("b", 500), "")))
+	if got := price(t, c, m, first, anthropic, true); got != (Bill{Input: 2500}) {
+		t.Fatalf("first = %+v", got)
+	}
+	if got := price(t, c, m, first, anthropic, true); got != (Bill{Input: 2500}) {
+		t.Fatalf("repeat with no breakpoint = %+v, want input only", got)
+	}
+}
+
 // The built-in calibration parses and counts what it was measured on about
 // as Claude does: a sanity bound on the file shipped with the gateway.
 func TestBuiltinCalibrationIsAPlausibleCount(t *testing.T) {

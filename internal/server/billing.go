@@ -47,7 +47,16 @@ type billing struct {
 // newBilling prices the request in the key's prompt cache, which changes
 // only when the request is billed (charged).
 func (s *Server) newBilling(key string, opts completionOptions) *billing {
-	rules := tokens.Rules{MinTokens: minCacheTokens, Automatic: opts.protocol != "anthropic"}
+	// OpenAI-compatible prompts cache every prefix. A Messages API request
+	// bills like Anthropic's cache when it carries cache_control
+	// breakpoints; one that carries none used to be all plain input, which
+	// left every new conversation with no cache at all in the local count
+	// (most clients send the first turn of a session without breakpoints).
+	// Such a request is billed with automatic prefix caching instead, the
+	// same way OpenAI is: prefixes of at least MinTokens are cached, a
+	// repeat reads them, and nothing extra is charged for the write.
+	automatic := opts.protocol != "anthropic" || opts.request.Breakpoints() == 0
+	rules := tokens.Rules{MinTokens: minCacheTokens, Automatic: automatic}
 	scope := key + "\x00" + opts.target.CanonicalID + "\x00" + opts.protocol
 	bill, commit := s.promptCache.Price(scope, s.counter.Prompt(opts.request), rules)
 	return &billing{local: s.billingMode(key) == config.BillingLocal, bill: bill, commit: commit}
