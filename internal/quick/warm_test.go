@@ -237,6 +237,33 @@ func TestWarmSpareExpiresAndCanBeSwitchedOff(t *testing.T) {
 	}
 }
 
+// A spare consumed by a conversation, expired or dropped leaves the pool
+// empty; the periodic maintenance refills it from the arrivals already
+// recorded, without waiting for the next arrival to trigger a top-up.
+func TestMaintainRefillsTheSparePool(t *testing.T) {
+	gateway, manager := newWarmSetup(t)
+	gateway.onUserMessage = func(ws *websocket.Conn, payload map[string]any) { warmReply(ws, "ok") }
+	runWarmTurn(t, manager, gateway.srv.URL, toolTurn([]chat.Message{userText("first")}, nil))
+	waitUntil(t, "the spare", func() bool { return spareOf(manager, "a1") != nil })
+	first := spareOf(manager, "a1")
+
+	// The spare outlived its time (in the pool's bookkeeping) while the
+	// arrival that placed it is still inside the spare's life: the next
+	// maintenance sweep expires it and must dial a replacement.
+	manager.SetWarmSpare(time.Minute)
+	manager.warm.mu.Lock()
+	manager.warm.spares["a1"].at = time.Now().Add(-2 * time.Minute)
+	manager.warm.mu.Unlock()
+	manager.maintain()
+	if !first.closed.Load() {
+		t.Fatal("the unused spare must be expired by the maintenance sweep")
+	}
+	waitUntil(t, "a refilled spare", func() bool {
+		m := spareOf(manager, "a1")
+		return m != nil && m != first
+	})
+}
+
 // The spare is the account's free connection: it counts as free, and a dial
 // that finds the account full takes the spare's place before it retires a
 // pooled session.

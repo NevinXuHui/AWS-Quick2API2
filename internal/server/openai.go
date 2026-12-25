@@ -392,6 +392,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"enabled_accounts":   enabled,
 		"active_connections": s.manager.ActiveConnections(),
 		"active_sessions":    s.manager.Sessions(),
+		"warm_spares":        s.manager.WarmSpares(),
 		"upstream":           upstream,
 	})
 }
@@ -424,6 +425,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"commit":             buildinfo.Get().Commit,
 		"active_connections": s.manager.ActiveConnections(),
 		"active_sessions":    s.manager.Sessions(),
+		"warm_spares":        s.manager.WarmSpares(),
 		"accounts":           statuses,
 		"request_log":        s.convlog != nil,
 		// "off", "errors" or "all"; text is readable only with admin_session.

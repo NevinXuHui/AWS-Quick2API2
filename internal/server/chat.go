@@ -131,18 +131,26 @@ func (s *Server) startTurn(ctx context.Context, target models.ResolvedTarget, re
 	// not bypass the drain pool, and a normal request does not land on a
 	// low-balance account).
 	baseOpts := auth.PickOptions{Exclude: exclude, Allowed: allowed, Selector: selector, Load: s.manager.ConnectionLoad, Simple: simple && !avoidDrain, CommitHysteresis: commitHysteresis, AutoRelease: true, OnlyAccount: onlyAccount}
-	for _, id := range s.manager.WarmSpareAccounts() {
+	spares := s.manager.WarmSpareAccounts()
+	if len(spares) == 0 {
+		s.prom.countPriorityEvent("warm_spare_empty")
+	}
+	for _, id := range spares {
 		if !selector.Permits(id) || exclude[id] || (allowed != nil && !allowed[id]) || (onlyAccount != "" && id != onlyAccount) {
+			s.prom.countPriorityEvent("warm_spare_skipped")
 			continue
 		}
 		ok, drainSelected := s.store.AccountAllowedForNewTurn(id, baseOpts)
 		if !ok {
+			s.prom.countPriorityEvent("warm_spare_skipped")
 			continue
 		}
 		if acct, err := s.store.EnsureAvailable(ctx, id); err == nil {
 			s.notePriorityRoute(id, "warm_spare", simple, drainSelected, rl)
 			acct, events, err := s.turnWithRefresh(ctx, acct, target, request, false, retryRefusal, s.simpleOneShotNoSticky(simple, drainSelected), rl)
 			return acct, events, drainSelected, err
+		} else {
+			s.prom.countPriorityEvent("warm_spare_unavailable")
 		}
 	}
 

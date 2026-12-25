@@ -371,6 +371,11 @@ func (m *Manager) janitor() {
 func (m *Manager) maintain() {
 	m.cleanupSessions()
 	m.expireSpares()
+	// Spares are consumed by requests, expired by the sweep above and
+	// dropped when an account fills up. Without a periodic refill the pool
+	// stays empty until the next arrival, which is exactly the request that
+	// wanted a spare.
+	m.topUpSpares()
 	m.expireDormant()
 	for _, accountID := range m.slotAccounts() {
 		m.ensureHeadroom(accountID)

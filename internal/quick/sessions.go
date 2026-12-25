@@ -1166,6 +1166,13 @@ var idleNoise = map[string]bool{
 	"connected": true, "session_established": true, "feed_state_changed": true,
 	"marketplace_refresh_tick": true, "session_summary_updated": true, "session_sync": true,
 	"run_artifacts_saved": true, "usage_update": true,
+	// _transport_setup_ok is the transport layer's own acknowledgement, sent
+	// right after the socket connects and before any conversation exists. It
+	// carries no reply, but it used to disqualify every warm spare: the spare
+	// socket had it queued by the time takeSpare asked whether anything but
+	// noise had arrived, so each spare was closed (spare_unexpected_frame)
+	// and the request dialled cold anyway.
+	"_transport_setup_ok": true,
 }
 
 // allIdleNoise reports a batch made only of idleNoise frames.

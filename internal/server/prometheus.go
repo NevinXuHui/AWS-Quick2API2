@@ -124,7 +124,8 @@ func normalizePriorityFallback(fallback string) string {
 func normalizePriorityEvent(event string) string {
 	switch event {
 	case "classify_simple", "classify_normal", "fresh_reserve_triggered", "fresh_reserve_blocked",
-		"drain_selected", "drain_fallback", "drain_usage_blocked", "drain_retry", "drain_failure":
+		"drain_selected", "drain_fallback", "drain_usage_blocked", "drain_retry", "drain_failure",
+		"warm_spare_empty", "warm_spare_unavailable", "warm_spare_skipped":
 		return event
 	}
 	return "other"
@@ -365,6 +366,24 @@ func (s *Server) writePrometheus(w io.Writer, now time.Time) {
 	sort.Strings(priorityEventKeys)
 	for _, event := range priorityEventKeys {
 		fmt.Fprintf(&b, "quick2api_priority_events_total{event=%q} %d\n", promEscape(event), priorityEvents[event])
+	}
+
+	// The warm-spare pool: how many spares it holds and why a spare was
+	// handed back unused. A pool that is not empty but never serves a new
+	// conversation shows up here.
+	drops := s.manager.SpareDrops()
+	dropKeys := make([]string, 0, len(drops))
+	for reason := range drops {
+		dropKeys = append(dropKeys, reason)
+	}
+	sort.Strings(dropKeys)
+	fmt.Fprintf(&b, "# HELP quick2api_warm_spares Spare sockets held ready for the next new conversation.\n")
+	fmt.Fprintf(&b, "# TYPE quick2api_warm_spares gauge\n")
+	fmt.Fprintf(&b, "quick2api_warm_spares %d\n", s.manager.WarmSpares())
+	fmt.Fprintf(&b, "# HELP quick2api_warm_spare_drops_total Spares handed back unused, by reason.\n")
+	fmt.Fprintf(&b, "# TYPE quick2api_warm_spare_drops_total counter\n")
+	for _, reason := range dropKeys {
+		fmt.Fprintf(&b, "quick2api_warm_spare_drops_total{reason=%q} %d\n", promEscape(reason), drops[reason])
 	}
 
 	fmt.Fprintf(&b, "# HELP quick2api_alerts_sent_total Alerts delivered to the webhook by event.\n")

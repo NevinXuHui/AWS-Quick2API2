@@ -78,6 +78,11 @@ type warmPool struct {
 	// slotHeld marks the accounts whose spare dial holds its connection slot
 	// but has not finished: that slot already counts as the free connection.
 	slotHeld map[string]bool
+	// drops counts why a spare was handed back unused by takeSpare: expired,
+	// lost, account_changed, unexpected_frame, register_failed, queued, none,
+	// no_ttl, bad_tools. It is the only way to tell a pool that is empty from
+	// one whose spares keep going bad.
+	drops map[string]int
 }
 
 func (p *warmPool) initLocked() {
@@ -90,6 +95,17 @@ func (p *warmPool) initLocked() {
 	if p.slotHeld == nil {
 		p.slotHeld = make(map[string]bool)
 	}
+	if p.drops == nil {
+		p.drops = make(map[string]int)
+	}
+}
+
+// noteDropLocked counts one spare handed back unused.
+func (p *warmPool) noteDropLocked(reason string) {
+	if p.drops == nil {
+		p.drops = make(map[string]int)
+	}
+	p.drops[reason]++
 }
 
 // dropClosedLocked forgets spares whose socket is gone.
@@ -232,6 +248,19 @@ func (m *Manager) reservedSnapshot() map[string]bool {
 // WarmSpares is how many spares are held now.
 func (m *Manager) WarmSpares() int { return len(m.WarmSpareAccounts()) }
 
+// SpareDrops returns a copy of the counts of spares handed back unused, by
+// reason. A large count with an empty pool points at the reason.
+func (m *Manager) SpareDrops() map[string]int {
+	p := &m.warm
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[string]int, len(p.drops))
+	for k, v := range p.drops {
+		out[k] = v
+	}
+	return out
+}
+
 // spareFree is 1 while the account holds a usable spare, which a dial can
 // release at once: slot accounting counts it as a free connection.
 func (p *warmPool) spareFree(accountID string) int {
@@ -252,11 +281,17 @@ func (p *warmPool) spareFree(accountID string) int {
 func (m *Manager) takeSpare(ctx context.Context, acct auth.Account, req TurnRequest) *conversation {
 	ttl := m.warmSpareTTL()
 	if ttl <= 0 {
+		m.warm.mu.Lock()
+		m.warm.noteDropLocked("no_ttl")
+		m.warm.mu.Unlock()
 		return nil
 	}
 	// Invalid tools are the cold dial's error to report; leave the spare alone.
 	registry, err := newToolRegistry(req.Tools)
 	if err != nil {
+		m.warm.mu.Lock()
+		m.warm.noteDropLocked("bad_tools")
+		m.warm.mu.Unlock()
 		return nil
 	}
 	// A spare is a connection too: a request waiting for one comes first.
@@ -265,6 +300,7 @@ func (m *Manager) takeSpare(ctx context.Context, acct auth.Account, req TurnRequ
 	p.mu.Lock()
 	s := p.spares[acct.ID]
 	if queued {
+		p.noteDropLocked("queued")
 		p.mu.Unlock()
 		if s != nil {
 			m.wakeFor(acct.ID)
@@ -274,10 +310,14 @@ func (m *Manager) takeSpare(ctx context.Context, acct auth.Account, req TurnRequ
 	delete(p.spares, acct.ID)
 	p.mu.Unlock()
 	if s == nil {
+		m.warm.mu.Lock()
+		p.noteDropLocked("none")
+		p.mu.Unlock()
 		return nil
 	}
 	conv := s.conv
 	reason := ""
+	var unfit []string
 	switch {
 	case conv.closed.Load():
 		reason = "lost"
@@ -285,13 +325,22 @@ func (m *Manager) takeSpare(ctx context.Context, acct auth.Account, req TurnRequ
 		reason = "expired"
 	case conv.acct.TenantURL != acct.TenantURL || m.effectiveProxy(conv.acct) != m.effectiveProxy(acct):
 		reason = "account_changed"
-	case !conv.idleSinceDial():
-		reason = "unexpected_frame"
+	default:
+		if kinds, idle := conv.idleSinceDialKinds(); !idle {
+			reason = "unexpected_frame"
+			unfit = kinds
+		}
 	}
 	if reason != "" {
 		if m.debug.Load() {
 			log.Printf("[quick-ws] warm spare of %s not used: %s", acct.ID, reason)
 		}
+		if len(unfit) > 0 {
+			log.Printf("[quick-ws] warm spare of %s saw frames: %v", acct.ID, unfit)
+		}
+		m.warm.mu.Lock()
+		p.noteDropLocked(reason)
+		m.warm.mu.Unlock()
 		conv.closeKeep("spare_" + reason)
 		return nil
 	}
@@ -299,6 +348,9 @@ func (m *Manager) takeSpare(ctx context.Context, acct auth.Account, req TurnRequ
 	conv.req.Store(req.RequestID)
 	if err := conv.register(ctx); err != nil {
 		// The cold dial repeats the registration and reports what it finds.
+		m.warm.mu.Lock()
+		p.noteDropLocked("register_failed")
+		m.warm.mu.Unlock()
 		conv.closeKeep("spare_register_failed")
 		return nil
 	}
@@ -310,14 +362,29 @@ func (m *Manager) takeSpare(ctx context.Context, acct auth.Account, req TurnRequ
 // it connected. Queued status batches are discarded; any other frame (an error,
 // a stray reply) makes the socket unfit for a new conversation.
 func (c *conversation) idleSinceDial() bool {
+	_, ok := c.idleSinceDialKinds()
+	return ok
+}
+
+// idleSinceDialKinds is idleSinceDial that also names the frames which made
+// the socket unfit. The batch that decides it is consumed here, so this is the
+// only place its kinds can be read back.
+func (c *conversation) idleSinceDialKinds() ([]string, bool) {
 	for {
 		select {
 		case batch, ok := <-c.batches:
-			if !ok || !allIdleNoise(batch) {
-				return false
+			if !ok {
+				return nil, false
+			}
+			if !allIdleNoise(batch) {
+				kinds := make([]string, 0, len(batch))
+				for _, event := range batch {
+					kinds = append(kinds, event.kind)
+				}
+				return kinds, false
 			}
 		default:
-			return true
+			return nil, true
 		}
 	}
 }
