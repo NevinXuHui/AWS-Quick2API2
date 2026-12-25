@@ -49,30 +49,56 @@ var pointsAtAPage = regexp.MustCompile(`(?i)\b(https?|ftp|file)://|\bwww\.`)
 // from, and false for every other request.
 func (s *Server) replyCacheKey(opts completionOptions) (string, bool) {
 	if !s.replies.Enabled() {
+		s.prom.countCacheReject("disabled")
 		return "", false
 	}
 	cfg := s.conf()
 	req := opts.request
-	if len(req.Tools) > 0 || len(req.Images) > 0 || req.Directive != "" || len(req.Messages) != 1 {
+	reject := func(reason string) (string, bool) {
+		s.prom.countCacheReject(reason)
 		return "", false
+	}
+	if len(req.Tools) > 0 {
+		return reject("tools")
+	}
+	if len(req.Images) > 0 {
+		return reject("images")
+	}
+	if req.Directive != "" {
+		return reject("directive")
+	}
+	if len(req.Messages) != 1 {
+		return reject("multi_turn")
 	}
 	if mode := req.Choice.Mode; mode != "" && mode != chat.ChoiceAuto && mode != chat.ChoiceNone {
-		return "", false
+		return reject("choice")
 	}
 	msg := req.Messages[0]
-	if msg.Role != "user" || len(msg.Blocks) == 0 {
-		return "", false
+	if msg.Role != "user" {
+		return reject("role")
+	}
+	if len(msg.Blocks) == 0 {
+		return reject("empty")
 	}
 	var text strings.Builder
 	for _, block := range msg.Blocks {
 		if block.Type != "text" {
-			return "", false
+			return reject("non_text")
 		}
 		text.WriteString(block.Text)
 	}
 	body := strings.TrimSpace(text.String())
-	if body == "" || utf8.RuneCountInString(body) > replyCacheMaxChars || timeSensitive.MatchString(body) || pointsAtAPage.MatchString(body) {
-		return "", false
+	if body == "" {
+		return reject("empty_text")
+	}
+	if utf8.RuneCountInString(body) > replyCacheMaxChars {
+		return reject("too_long")
+	}
+	if timeSensitive.MatchString(body) {
+		return reject("time_sensitive")
+	}
+	if pointsAtAPage.MatchString(body) {
+		return reject("url")
 	}
 	return replycache.Key(
 		opts.target.AgentMode, opts.target.ThinkingEffort, opts.target.CanonicalID,

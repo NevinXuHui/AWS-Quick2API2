@@ -65,6 +65,11 @@ type promMetrics struct {
 	// normalized to small fixed sets.
 	priorityPicks  map[promPriorityKey]int64
 	priorityEvents map[string]int64
+	// cacheRejects says why a request was not eligible for the reply cache:
+	// tools, images, directive, multi_turn, choice, role, empty, non_text,
+	// empty_text, too_long, time_sensitive, url, disabled. It is how you see
+	// whether relaxing one rule would catch more repeated requests.
+	cacheRejects map[string]int64
 }
 
 func newPromMetrics() *promMetrics {
@@ -77,6 +82,7 @@ func newPromMetrics() *promMetrics {
 		rotationStops:  make(map[string]int64),
 		priorityPicks:  make(map[promPriorityKey]int64),
 		priorityEvents: make(map[string]int64),
+		cacheRejects:   make(map[string]int64),
 	}
 }
 
@@ -135,6 +141,13 @@ func (p *promMetrics) countPriorityPick(tier, fallback string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.priorityPicks[promPriorityKey{tier: normalizePriorityTier(tier), fallback: normalizePriorityFallback(fallback)}]++
+}
+
+// countCacheReject counts one request the reply cache passed over, by reason.
+func (p *promMetrics) countCacheReject(reason string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cacheRejects[reason]++
 }
 
 func (p *promMetrics) countPriorityEvent(event string) {
@@ -278,6 +291,10 @@ func (s *Server) writePrometheus(w io.Writer, now time.Time) {
 	for event, value := range p.priorityEvents {
 		priorityEvents[event] = value
 	}
+	cacheRejects := make(map[string]int64, len(p.cacheRejects))
+	for reason, value := range p.cacheRejects {
+		cacheRejects[reason] = value
+	}
 	p.mu.Unlock()
 
 	var b strings.Builder
@@ -384,6 +401,19 @@ func (s *Server) writePrometheus(w io.Writer, now time.Time) {
 	fmt.Fprintf(&b, "# TYPE quick2api_warm_spare_drops_total counter\n")
 	for _, reason := range dropKeys {
 		fmt.Fprintf(&b, "quick2api_warm_spare_drops_total{reason=%q} %d\n", promEscape(reason), drops[reason])
+	}
+
+	// Why the reply cache passed a request over. Relaxing a rule without
+	// this would be a guess; with it, the biggest bar is the target.
+	cacheRejectKeys := make([]string, 0, len(cacheRejects))
+	for reason := range cacheRejects {
+		cacheRejectKeys = append(cacheRejectKeys, reason)
+	}
+	sort.Strings(cacheRejectKeys)
+	fmt.Fprintf(&b, "# HELP quick2api_reply_cache_rejects_total Requests not eligible for the reply cache, by reason.\n")
+	fmt.Fprintf(&b, "# TYPE quick2api_reply_cache_rejects_total counter\n")
+	for _, reason := range cacheRejectKeys {
+		fmt.Fprintf(&b, "quick2api_reply_cache_rejects_total{reason=%q} %d\n", promEscape(reason), cacheRejects[reason])
 	}
 
 	fmt.Fprintf(&b, "# HELP quick2api_alerts_sent_total Alerts delivered to the webhook by event.\n")

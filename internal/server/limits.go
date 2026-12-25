@@ -46,5 +46,10 @@ func (s *Server) requestTimeoutFor(effort string) time.Duration {
 // outage does not hide behind the cache.
 var replyCacheConfig = replycache.Config{TTL: time.Hour, Probe: 10 * time.Minute, Variants: 3, Entries: 512}
 
-// replyCacheMaxChars is the longest request text the reply cache keeps.
-const replyCacheMaxChars = 200
+// replyCacheMaxChars is the longest request text the reply cache keeps. It
+// was 200, the length of a greeting or a one-line probe; requests past that
+// were the second most common reason the cache passed a request over, and a
+// repeated longer prompt (a shared brief, a fixed extraction task) deserves
+// the same answer from memory. The key still holds the whole text, so a
+// longer limit only widens what may be cached, never which request matches.
+const replyCacheMaxChars = 500
