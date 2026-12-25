@@ -106,6 +106,7 @@ function describeKey(l?: KeyLimits) {
   if (p?.rpm) rules.push(t("每分钟 {n} 次", { n: p.rpm }));
   if (p?.allowed_ips?.length) rules.push(p.allowed_ips.length === 1 ? t("限 1 个 IP / 网段") : t("限 {n} 个 IP / 网段", { n: p.allowed_ips.length }));
   if (p?.billing_mode) rules.push(t("计费：{mode}", { mode: BILLING_MODES.find(([m]) => m === p.billing_mode)?.[1] ?? p.billing_mode }));
+  if (p?.billing_no_cache !== undefined) rules.push(p.billing_no_cache ? t("本地计数：不计算缓存") : t("本地计数：计算缓存"));
   const defaultRule = describeRouteSpec(p?.account_routing);
   if (defaultRule) rules.push(defaultRule);
   for (const rule of p?.model_account_routing ?? []) {
@@ -456,6 +457,7 @@ function KeyLimitDialog({ keyId, item, onClose, onChanged }: { keyId: string; it
   const [rpm, setRpm] = useState("0");
   const [allowedIps, setAllowedIps] = useState("");
   const [billing, setBilling] = useState("");
+  const [noCache, setNoCache] = useState("");
   const [defaultRoute, setDefaultRoute] = useState<RouteDraft>(() => emptyRouteDraft());
   const [modelRoutes, setModelRoutes] = useState<ModelRouteDraft[]>([]);
   const [routeOptions, setRouteOptions] = useState<KeyRoutingOptions | null>(null);
@@ -473,6 +475,7 @@ function KeyLimitDialog({ keyId, item, onClose, onChanged }: { keyId: string; it
     setRpm(String(p?.rpm ?? 0));
     setAllowedIps((p?.allowed_ips ?? []).join("\n"));
     setBilling(p?.billing_mode ?? "");
+    setNoCache(p?.billing_no_cache === undefined ? "" : p.billing_no_cache ? "on" : "off");
     setDefaultRoute(draftFromRouting(p?.account_routing));
     setModelRoutes((p?.model_account_routing ?? []).map((rule) => {
       const routing = draftFromRouting(rule);
@@ -548,6 +551,7 @@ function KeyLimitDialog({ keyId, item, onClose, onChanged }: { keyId: string; it
         rpm: Math.max(0, parseInt(rpm, 10) || 0),
         allowed_ips: allowedIps.split("\n").map((line) => line.trim()).filter(Boolean),
         billing_mode: billing,
+        billing_no_cache: noCache === "" ? undefined : noCache === "on",
       };
     }
     if (action === "reset_usage" && !(await confirm({ title: t("重置用量"), body: t("把这个 Key 的今日请求数、累计请求数和 Token 用量清零？"), confirmLabel: t("重置"), danger: true }))) return;
@@ -585,6 +589,13 @@ function KeyLimitDialog({ keyId, item, onClose, onChanged }: { keyId: string; it
             <select id="kl-billing" value={billing} onChange={(e) => setBilling(e.target.value)}>
               <option value="">{t("跟随全局 billing_mode")}</option>
               {BILLING_MODES.map(([m, text]) => <option key={m} value={m}>{t("{label}（{mode}）", { label: text, mode: m })}</option>)}
+            </select>
+          </Field>
+          <Field label={t("本地计数缓存")} htmlFor="kl-nocache" hint={t("不计算缓存：本地计数把整个客户端请求当普通输入，不算缓存读和缓存写；只影响本地计数（billing_mode 为 local 时这个 Key 的用量与计费、请求记录里的本地数）。")}>
+            <select id="kl-nocache" value={noCache} onChange={(e) => setNoCache(e.target.value)}>
+              <option value="">{t("跟随全局 billing_no_cache")}</option>
+              <option value="off">{t("计算缓存")}</option>
+              <option value="on">{t("不计算缓存")}</option>
             </select>
           </Field>
           <RoutingEditor

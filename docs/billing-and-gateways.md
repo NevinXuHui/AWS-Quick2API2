@@ -2,7 +2,7 @@
 
 接入 new-api 等聚合网关、`upstream` / `local` 两种计费方式、用量导出与对账、Prometheus 指标。　[← 返回 README](../README.md) · [文档索引](README.md)
 
-本页包含：[接入 new-api 等聚合网关](#接入-new-api-等聚合网关)（渠道配置，以及建议设置与计量里的 `upstream` / `local` 两种计费方式）、[用量导出与对账](#用量导出与对账)、[Prometheus 指标](#prometheus-指标metrics)。`billing_mode` 本身是 `config.yaml` 的配置项，见[配置说明](configuration.md#configyaml-配置项)；单个 Key 可在控制台 [API Key 页](console.md#api-key-页)的「限制」里另设。
+本页包含：[接入 new-api 等聚合网关](#接入-new-api-等聚合网关)（渠道配置，以及建议设置与计量里的 `upstream` / `local` 两种计费方式）、[用量导出与对账](#用量导出与对账)、[Prometheus 指标](#prometheus-指标metrics)。`billing_mode` 和 `billing_no_cache` 本身是 `config.yaml` 的配置项，见[配置说明](configuration.md#configyaml-配置项)；单个 Key 可在控制台 [API Key 页](console.md#api-key-页)的「限制」里另设（计费方式和本地计数缓存）。
 
 
 ## 接入 new-api 等聚合网关

@@ -23,6 +23,18 @@ func (s *Server) billingMode(key string) string {
 	return s.conf().BillingMode
 }
 
+// billingNoCache is whether the gateway's own count for key skips prompt
+// caching: the key's own billing_no_cache, else the gateway's. The console's
+// playground has no key and follows the gateway's.
+func (s *Server) billingNoCache(key string) bool {
+	if key != "" {
+		if policy, _ := s.keys.Lookup(key); policy != nil && policy.BillingNoCache != nil {
+			return *policy.BillingNoCache
+		}
+	}
+	return s.conf().BillingNoCache
+}
+
 // billing is the gateway's own count of one request (billing_mode local),
 // made for every key: a key billed locally is told and charged it, and for
 // one billed upstream it is recorded next to what Quick reported. Its prompt
@@ -47,7 +59,7 @@ type billing struct {
 // newBilling prices the request in the key's prompt cache, which changes
 // only when the request is billed (charged).
 func (s *Server) newBilling(key string, opts completionOptions) *billing {
-	if s.conf().BillingNoCache {
+	if s.billingNoCache(key) {
 		// 不计算缓存：整段客户端请求都按普通输入计，不读也不写提示缓存。
 		prompt := s.counter.Prompt(opts.request)
 		return &billing{

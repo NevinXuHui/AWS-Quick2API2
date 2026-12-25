@@ -209,6 +209,11 @@ type Policy struct {
 	// billing_mode says: config.BillingUpstream or config.BillingLocal.
 	// Empty follows the gateway's.
 	BillingMode string `json:"billing_mode,omitempty"`
+	// BillingNoCache sets whether the gateway's own count for this key's
+	// requests splits the prompt into cache reads and writes: true counts
+	// the whole prompt as plain input and keeps no prompt cache, false
+	// keeps the cache. Nil follows the gateway's billing_no_cache.
+	BillingNoCache *bool `json:"billing_no_cache,omitempty"`
 	// AccountRouting restricts and biases which accounts this key may use.
 	// Nil keeps the historical global pool.
 	AccountRouting *AccountRouting `json:"account_routing,omitempty"`
@@ -611,6 +616,10 @@ func (s *Store) Lookup(key string) (*Policy, Usage) {
 	p := *e.Policy
 	p.Models = append([]string(nil), p.Models...)
 	p.AllowedIPs = append([]string(nil), p.AllowedIPs...)
+	if e.Policy.BillingNoCache != nil {
+		v := *e.Policy.BillingNoCache
+		p.BillingNoCache = &v
+	}
 	if e.Policy.AccountRouting != nil {
 		r := *e.Policy.AccountRouting
 		r.Accounts = append([]string(nil), e.Policy.AccountRouting.Accounts...)
@@ -702,6 +711,10 @@ func (s *Store) SetPolicy(key string, p *Policy) error {
 			clean.AllowedIPs = append(clean.AllowedIPs, strings.TrimSpace(entry))
 		}
 		clean.BillingMode, _ = config.NormalizeBillingMode(p.BillingMode)
+		if p.BillingNoCache != nil {
+			v := *p.BillingNoCache
+			clean.BillingNoCache = &v
+		}
 		clean.AccountRouting, _ = CleanAccountRouting(p.AccountRouting)
 		clean.ModelAccountRouting, _ = CleanModelAccountRouting(p.ModelAccountRouting)
 		p = &clean

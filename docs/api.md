@@ -56,7 +56,7 @@ print(resp.choices[0].message.content)
 | `GET /healthz` | 无（输出按调用方不同） | 匿名的远程调用者只得到 `{"status","service"}`。完整信息（版本、可用账号数 `enabled_accounts`、活跃连接数、复用中的云端会话数与上游状态）只返回给：直接来自本机回环地址、且不带转发头的请求；已登录的控制台会话；带管理 Key（`admin_api_keys`）的请求。经反向代理转发的匿名请求带有转发头，同样只得到精简输出 |
 | `GET /v1/models` | `Bearer <api_key>` | 返回可用模型列表 |
 | `GET /v1/models/{id}` | `Bearer <api_key>` | 查询单个模型信息 |
-| `GET /v1/key` | `Bearer <api_key>` | 查询**本 Key** 的限额与用量：模型白名单、到期时间、日请求数、Token 配额、并发与 RPM、实际生效的计费方式（`billing_mode`），以及今日 / 本月用量。没有策略的 Key，各项 limit 为 `null`（不限）；不会返回 Key 本身或其他 Key |
+| `GET /v1/key` | `Bearer <api_key>` | 查询**本 Key** 的限额与用量：模型白名单、到期时间、日请求数、Token 配额、并发与 RPM、实际生效的计费方式（`billing_mode`）和本地计数缓存开关（`billing_no_cache`），以及今日 / 本月用量。没有策略的 Key，各项 limit 为 `null`（不限）；不会返回 Key 本身或其他 Key |
 | `POST /v1/chat/completions` | `Bearer <api_key>` | OpenAI Chat Completions（流式/非流式） |
 | `POST /v1/messages` | `Bearer <api_key>` 或 `x-api-key` | Anthropic Messages（流式/非流式，Claude Code 可用） |
 | `POST /v1/messages/count_tokens` | 同上 | token 估算（响应头 `x-quick2api-token-count: estimated`）：计费方式为 `upstream` 的 Key 得到按字节的保守估算，`local` 的 Key 得到计费用的本地计数 |

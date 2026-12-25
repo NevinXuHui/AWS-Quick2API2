@@ -23,7 +23,7 @@ export interface KeyModelAccountRouting extends KeyAccountRouting {
 }
 
 export interface KeyLimits {
-  policy?: { name?: string; models?: string[]; expires_at?: number; daily_requests?: number; total_tokens?: number; max_concurrent?: number; rpm?: number; allowed_ips?: string[]; billing_mode?: string; account_routing?: KeyAccountRouting | null; model_account_routing?: KeyModelAccountRouting[] | null } | null;
+  policy?: { name?: string; models?: string[]; expires_at?: number; daily_requests?: number; total_tokens?: number; max_concurrent?: number; rpm?: number; allowed_ips?: string[]; billing_mode?: string; billing_no_cache?: boolean; account_routing?: KeyAccountRouting | null; model_account_routing?: KeyModelAccountRouting[] | null } | null;
   usage?: { day_requests?: number; requests?: number; tokens?: number };
   today?: KeyUsageTotals;
   month?: KeyUsageTotals;

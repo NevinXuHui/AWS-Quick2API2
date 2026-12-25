@@ -170,6 +170,57 @@ func TestLocalBillingWithoutCacheCountsTheWholePromptAsInput(t *testing.T) {
 	}
 }
 
+// A key's own billing_no_cache overrides the gateway's, both ways: a key can
+// skip the prompt cache while the gateway caches for the others, and a key
+// can keep the cache while the gateway skips it.
+func TestLocalBillingKeyOverridesNoCache(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		gateway bool
+		key     bool
+		caches  bool
+	}{
+		{"key skips the cache the gateway keeps", false, true, false},
+		{"key keeps the cache the gateway skips", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := newGatewayStub(t)
+			srv := newAccountsServer(t, stub.srv.URL, "a1")
+			stub.onUser = quickReportsItsOwnPrompt
+			cfg := *srv.conf()
+			cfg.BillingMode = config.BillingLocal
+			cfg.BillingNoCache = tc.gateway
+			srv.cfg.Store(&cfg)
+			noCache := tc.key
+			if err := srv.keys.SetPolicy("sk-test", &apikeys.Policy{BillingMode: config.BillingLocal, BillingNoCache: &noCache}); err != nil {
+				t.Fatal(err)
+			}
+			first, second, systemTokens := cachedSystemTurns(t, srv)
+			firstTokens := srv.counter.Request(parseMessages(t, first)).Total()
+			secondTokens := srv.counter.Request(parseMessages(t, second)).Total()
+			want := [][4]int{
+				{firstTokens, 0, 0, 7},
+				{secondTokens, 0, 0, 7},
+			}
+			if tc.caches {
+				want = [][4]int{
+					{firstTokens - systemTokens, 0, systemTokens, 7},
+					{secondTokens - systemTokens, systemTokens, 0, 7},
+				}
+			}
+			for i, body := range []string{first, second} {
+				w := postAPI(srv, "/v1/messages", body)
+				if w.Code != http.StatusOK {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				if got := clientUsage(t, "anthropic", false, w.Body.String()); got != want[i] {
+					t.Fatalf("turn %d usage (input, cache read, cache write, output) = %v, want %v", i+1, got, want[i])
+				}
+			}
+		})
+	}
+}
+
 // The thinking a client sends back with an assistant turn is part of the
 // prompt it is billed, as Anthropic keeps it (Claude Opus 4.5 and later):
 // the next turn's breakpoint writes it with the rest of what the turn added.
