@@ -157,8 +157,15 @@ type Config struct {
 	// the client: BillingUpstream with the usage Quick reports, BillingLocal
 	// with the gateway's own count of what the client sent. A key's policy
 	// may set its own.
-	BillingMode      string `yaml:"billing_mode"`
-	LogRetentionDays int    `yaml:"log_retention_days"`
+	BillingMode string `yaml:"billing_mode"`
+	// BillingNoCache stops the gateway's own count from splitting a prompt
+	// into cache read, cache write and input: every token of the client's
+	// request is counted as plain input, and no prompt cache is kept or
+	// read for it. It changes only that count (a key billed locally and the
+	// local figures recorded next to Quick's usage); what Quick reports is
+	// untouched.
+	BillingNoCache   bool `yaml:"billing_no_cache"`
+	LogRetentionDays int  `yaml:"log_retention_days"`
 	// RequestLogContent records conversation text next to the metadata log:
 	// "off", "errors" (only failed requests) or "all".
 	RequestLogContent string `yaml:"request_log_content"`

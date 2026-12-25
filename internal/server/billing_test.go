@@ -134,6 +134,42 @@ func TestLocalBillingBillsTheClientsPrompt(t *testing.T) {
 	}
 }
 
+// With billing_no_cache the local count takes the client's whole prompt as
+// plain input: nothing is cached, read or written, even when the client
+// marks breakpoints.
+func TestLocalBillingWithoutCacheCountsTheWholePromptAsInput(t *testing.T) {
+	stub := newGatewayStub(t)
+	srv := newAccountsServer(t, stub.srv.URL, "a1")
+	stub.onUser = quickReportsItsOwnPrompt
+	cfg := *srv.conf()
+	cfg.BillingMode = config.BillingLocal
+	cfg.BillingNoCache = true
+	srv.cfg.Store(&cfg)
+	first, second, _ := cachedSystemTurns(t, srv)
+	firstTokens := srv.counter.Request(parseMessages(t, first)).Total()
+	secondTokens := srv.counter.Request(parseMessages(t, second)).Total()
+	for _, tc := range []struct {
+		body string
+		want [4]int // input, cache read, cache write, output
+	}{
+		{first, [4]int{firstTokens, 0, 0, 7}},
+		{second, [4]int{secondTokens, 0, 0, 7}},
+	} {
+		w := postAPI(srv, "/v1/messages", tc.body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		if got := clientUsage(t, "anthropic", false, w.Body.String()); got != tc.want {
+			t.Fatalf("usage (input, cache read, cache write, output) = %v, want %v", got, tc.want)
+		}
+	}
+	view := srv.keyLimits("sk-test")
+	if view.Today.InputTokens != int64(firstTokens+secondTokens) || view.Today.CacheReadTokens != 0 ||
+		view.Today.CacheWriteTokens != 0 || view.Today.OutputTokens != 14 {
+		t.Fatalf("the key's usage today = %+v", view.Today)
+	}
+}
+
 // The thinking a client sends back with an assistant turn is part of the
 // prompt it is billed, as Anthropic keeps it (Claude Opus 4.5 and later):
 // the next turn's breakpoint writes it with the rest of what the turn added.

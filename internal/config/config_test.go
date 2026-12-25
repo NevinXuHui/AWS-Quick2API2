@@ -636,3 +636,18 @@ func TestAccountPriorityKeys(t *testing.T) {
 		}
 	}
 }
+
+// billing_no_cache is off by default, can be turned on in the file, and the
+// console describes it.
+func TestBillingNoCacheKey(t *testing.T) {
+	t.Setenv("QUICK2API_REQUEST_LOG_CONTENT", "")
+	if cfg, err := Parse(nil, "test"); err != nil || cfg.BillingNoCache {
+		t.Fatalf("default: billing_no_cache %t, err %v", cfg.BillingNoCache, err)
+	}
+	if cfg, err := Parse([]byte("billing_no_cache: true\n"), "test"); err != nil || !cfg.BillingNoCache {
+		t.Fatalf("file: billing_no_cache %t, err %v", cfg.BillingNoCache, err)
+	}
+	if DefaultComment("billing_no_cache") == "" {
+		t.Error("billing_no_cache has no console description")
+	}
+}

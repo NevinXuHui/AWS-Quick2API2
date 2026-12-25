@@ -47,6 +47,15 @@ type billing struct {
 // newBilling prices the request in the key's prompt cache, which changes
 // only when the request is billed (charged).
 func (s *Server) newBilling(key string, opts completionOptions) *billing {
+	if s.conf().BillingNoCache {
+		// 不计算缓存：整段客户端请求都按普通输入计，不读也不写提示缓存。
+		prompt := s.counter.Prompt(opts.request)
+		return &billing{
+			local:  s.billingMode(key) == config.BillingLocal,
+			bill:   tokens.Bill{Input: prompt.Tokens()},
+			commit: func() {},
+		}
+	}
 	// OpenAI-compatible prompts cache every prefix. A Messages API request
 	// bills like Anthropic's cache when it carries cache_control
 	// breakpoints; one that carries none used to be all plain input, which

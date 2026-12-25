@@ -97,6 +97,11 @@ affinity_wait_min_tokens: 50000
 # 统计页的上游用量和成本两种方式下都不变。
 billing_mode: upstream
 
+# 本地计数不计算缓存：整个客户端请求的 token 都算作普通输入，不算缓存读和缓存写，也不保留提示缓存。
+# 只影响本地计数（billing_mode 为 local 时 Key 的用量与计费、请求记录里与上游对照的本地数），
+# Quick 上报的用量和统计页不变。保存即生效。
+billing_no_cache: false
+
 # 会话日志（请求元数据，不含正文）最后一次写入后保留的天数，< 0 永久保留。
 log_retention_days: 14
 
