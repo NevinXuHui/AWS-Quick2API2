@@ -223,6 +223,19 @@ const (
 	DocumentOmitted    = "[document omitted: Quick cloud cannot read documents]"
 )
 
+// ServerToolUse renders a first-party server-tool call (web search, code
+// execution, an MCP connector) Quick's transport has no slot to replay as a
+// tool call: name and input, so the model still sees what it asked for.
+func ServerToolUse(name, input string) string {
+	return "[Server tool call: " + name + "]\n" + input + "\n"
+}
+
+// ServerToolResultOmitted stands in for a first-party server-tool result
+// (web_search_tool_result, a code-execution result, an MCP result) that
+// carried no plain text this gateway could read back out, so the block still
+// has a counted, non-empty body instead of vanishing from the prompt.
+const ServerToolResultOmitted = "[server tool result omitted]"
+
 // DocumentTitled heads the text of a titled document.
 func DocumentTitled(title, text string) string {
 	return "[document: " + title + "]\n" + text

@@ -488,7 +488,19 @@ func anthropicBlocks(role string, raw json.RawMessage, p *anthropicParse) ([]cha
 				thinking.WriteString(block.Thinking)
 			}
 		case "redacted_thinking":
-			// Encrypted reasoning: neither replayable nor countable.
+			// Encrypted reasoning: not replayable, but Claude still counts
+			// it in the prompt whenever it is replayed back, the same as
+			// any other thinking block. The plaintext is unknowable, so the
+			// ciphertext stands in for it rather than counting nothing.
+			var block struct {
+				Data string `json:"data"`
+			}
+			if role == "assistant" && json.Unmarshal(rawBlock, &block) == nil && block.Data != "" {
+				if thinking.Len() > 0 {
+					thinking.WriteByte('\n')
+				}
+				thinking.WriteString(block.Data)
+			}
 		case "document":
 			file, isFile, ok := anthropicFile(rawBlock, &p.images)
 			switch {
@@ -513,10 +525,57 @@ func anthropicBlocks(role string, raw json.RawMessage, p *anthropicParse) ([]cha
 			if err := json.Unmarshal(rawBlock, &block); err == nil && strings.TrimSpace(block.Content) != "" {
 				out = append(out, chat.Block{Type: "text", Text: prompts.CompactionSummary(block.Content)})
 			}
+		case "server_tool_use", "mcp_tool_use":
+			// Claude's own server-side tools (web search, code execution, an
+			// MCP connector): no equivalent call this transport can replay.
+			// Quick's history requires an assistant turn's text to precede
+			// its tool calls (quick/history.go), so this cannot become a
+			// trailing text block the way an unreadable image or document
+			// does above — it would land after the turn's own tool_use
+			// block and be rejected. Counted the same way reasoning is
+			// (chat.Message.Thinking): outside the block order, billing-only.
+			if role != "assistant" {
+				continue
+			}
+			var block struct {
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			}
+			if json.Unmarshal(rawBlock, &block) != nil || block.Name == "" {
+				continue
+			}
+			input := block.Input
+			if len(input) == 0 || !json.Valid(input) {
+				input = json.RawMessage("{}")
+			}
+			if thinking.Len() > 0 {
+				thinking.WriteByte('\n')
+			}
+			thinking.WriteString(prompts.ServerToolUse(block.Name, string(input)))
+		case "container_upload":
+			// Only references a file by id already known to Quick; no
+			// billable content of its own to carry.
 		default:
-			// Server-tool blocks and other first-party extensions have no
-			// equivalent in this transport. container_upload only references
-			// a file by id, so there is no content to carry.
+			// web_search_tool_result, code_execution_tool_result and its
+			// bash and text_editor variants, mcp_tool_result, and any later
+			// first-party extension this gateway does not parse by name yet.
+			// Bill whatever plain text the block carries rather than
+			// nothing, falling back to a placeholder when it carries none
+			// this gateway can read (e.g. only encrypted_content). These
+			// results ride along with their server_tool_use call in the same
+			// assistant turn, so they are counted the same way, not as a
+			// block (see the comment on server_tool_use above).
+			if role != "assistant" {
+				continue
+			}
+			text := anthropicServerToolResultText(rawBlock)
+			if text == "" {
+				text = prompts.ServerToolResultOmitted
+			}
+			if thinking.Len() > 0 {
+				thinking.WriteByte('\n')
+			}
+			thinking.WriteString(text)
 		}
 		if len(out) > appended {
 			out[len(out)-1].Cache = kind.CacheControl.ttl()
@@ -675,6 +734,69 @@ func anthropicFile(raw json.RawMessage, index *int) (file chat.Image, isFile, ok
 		return file, true, ok
 	}
 	return chat.Image{}, false, false
+}
+
+// anthropicServerToolResultText renders a first-party server-tool result
+// block (web_search_tool_result, code_execution_tool_result and its bash and
+// text_editor variants, mcp_tool_result) as text, using only the plaintext
+// fields Anthropic's own schema documents for these blocks: content items'
+// "text", a web search result's "title" and "url", and a code-execution
+// result's "stdout"/"stderr". Fields outside this list (e.g. a search
+// result's encrypted_content, which is not plaintext) are never read, so
+// nothing beyond what these known shapes carry can reach the prompt this way.
+// "" when the block carries none of these fields this gateway recognizes.
+func anthropicServerToolResultText(raw json.RawMessage) string {
+	var block struct {
+		Content json.RawMessage `json:"content"`
+		Stdout  string          `json:"stdout"`
+		Stderr  string          `json:"stderr"`
+		Text    string          `json:"text"`
+	}
+	if json.Unmarshal(raw, &block) != nil {
+		return ""
+	}
+	var parts []string
+	add := func(s string) {
+		if s = strings.TrimSpace(s); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	add(block.Text)
+	add(block.Stdout)
+	add(block.Stderr)
+	if len(block.Content) > 0 {
+		var asText string
+		if json.Unmarshal(block.Content, &asText) == nil {
+			add(asText)
+		} else {
+			var items []struct {
+				Text   string `json:"text"`
+				Title  string `json:"title"`
+				URL    string `json:"url"`
+				Stdout string `json:"stdout"`
+				Stderr string `json:"stderr"`
+			}
+			if json.Unmarshal(block.Content, &items) == nil {
+				for _, item := range items {
+					add(item.Text)
+					add(item.Stdout)
+					add(item.Stderr)
+					switch {
+					case item.Title != "" && item.URL != "":
+						parts = append(parts, item.Title+" ("+item.URL+")")
+					case item.Title != "":
+						add(item.Title)
+					case item.URL != "":
+						add(item.URL)
+					}
+				}
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "\n")
 }
 
 // anthropicDocumentText renders a document whose source is plain text or text
